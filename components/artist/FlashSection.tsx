@@ -2,16 +2,30 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Icon } from "@/components/ui/Icon";
 import { Picture } from "@/components/ui/Picture";
 import { canRequestFlash, FLASH_SIZE_LABEL, type Flash } from "@/lib/flashes";
 
 /**
  * Flashs du tatoueur sur son profil : dessins prêts à tatouer, à prix fixe.
- * « Je le veux » ouvre la demande de projet pré-remplie avec le flash.
+ * « Essayer sur moi » ouvre l'essayage (photo + IA) ; « Je le veux » ouvre la
+ * demande de projet pré-remplie avec le flash.
  * Profils de démo : flashs d'exemple fournis par la page ; vrais tatoueurs :
  * chargés à l'ouverture pour que les statuts (réservé…) soient toujours à jour.
  */
-export function FlashSection({ artistId, requestHref, initial, live }: { artistId: string; requestHref: string; initial: Flash[]; live: boolean }) {
+export function FlashSection({
+  artistId,
+  requestHref,
+  tryHref,
+  initial,
+  live,
+}: {
+  artistId: string;
+  requestHref: string;
+  tryHref: string;
+  initial: Flash[];
+  live: boolean;
+}) {
   const [flashes, setFlashes] = useState<Flash[]>(initial);
 
   useEffect(() => {
@@ -36,7 +50,7 @@ export function FlashSection({ artistId, requestHref, initial, live }: { artistI
       <h2 id="flashs" className="mb-1 flex items-baseline justify-between text-lg font-semibold">
         Flashs disponibles {available > 0 && <span className="text-sm font-normal text-muted">{available} à prendre</span>}
       </h2>
-      <p className="mb-3 text-sm text-muted">Des dessins prêts à tatouer, à prix fixe. Choisis-en un, le tatoueur te répond pour fixer la date.</p>
+      <p className="mb-3 text-sm text-muted">Des dessins prêts à tatouer, à prix fixe. Essaie-les sur ta peau en photo, puis choisis : le tatoueur te répond pour fixer la date.</p>
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {flashes.map((f) => {
           const open = canRequestFlash(f);
@@ -59,12 +73,20 @@ export function FlashSection({ artistId, requestHref, initial, live }: { artistI
                   <strong className="text-fg">{f.price} €</strong> · {FLASH_SIZE_LABEL[f.size].split(" (")[0]}
                 </p>
                 {open ? (
-                  <Link
-                    href={`${requestHref}?flash=${encodeURIComponent(f.id)}`}
-                    className="tap mt-2 inline-flex h-10 w-full items-center justify-center rounded-xl bg-accent text-sm font-semibold text-accent-fg"
-                  >
-                    Je le veux
-                  </Link>
+                  <>
+                    <Link
+                      href={`${tryHref}?flash=${encodeURIComponent(f.id)}`}
+                      className="tap mt-2 inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-fg text-sm font-semibold"
+                    >
+                      <Icon name="camera" size={16} /> Essayer sur moi
+                    </Link>
+                    <Link
+                      href={`${requestHref}?flash=${encodeURIComponent(f.id)}`}
+                      className="tap mt-2 inline-flex h-11 w-full items-center justify-center rounded-xl bg-accent text-sm font-semibold text-accent-fg"
+                    >
+                      Je le veux
+                    </Link>
+                  </>
                 ) : (
                   <p className="mt-2 flex h-10 items-center justify-center text-sm text-muted">Déjà pris</p>
                 )}

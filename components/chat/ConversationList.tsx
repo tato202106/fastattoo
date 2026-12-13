@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Avatar, InitialsAvatar } from "@/components/ui/Avatar";
 import { Chip } from "@/components/ui/Chip";
+import { Icon } from "@/components/ui/Icon";
 import { timeAgo } from "@/lib/dates";
 import { useApp } from "@/lib/store/app";
 import type { Message } from "@/lib/store/model";
@@ -49,6 +50,16 @@ export function ConversationList() {
           Non lus
         </Chip>
       </div>
+      {side === "client" && sent.length > 0 && (
+        <Link href="/mes-tatouages" className="tap mx-4 mb-2 flex min-h-14 items-center gap-3 rounded-2xl border border-border px-4 lg:mx-0">
+          <Icon name="image" size={22} />
+          <span className="flex-1">
+            <span className="block font-semibold">Voir mes tatouages</span>
+            <span className="block text-sm text-muted">Les dessins de ton tatoueur, à essayer sur ta peau</span>
+          </span>
+          <Icon name="chevronRight" size={18} className="text-muted" />
+        </Link>
+      )}
       {side === "client" && sent.length > 0 && (
         <section aria-labelledby="sent-requests" className="pb-2">
           <h2 id="sent-requests" className="px-4 pt-2 pb-1 text-sm font-semibold text-muted lg:px-0">

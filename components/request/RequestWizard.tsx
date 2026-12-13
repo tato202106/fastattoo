@@ -12,6 +12,7 @@ import { formatShortDay, relativeDay } from "@/lib/dates";
 import { useApp } from "@/lib/store/app";
 import { artAsset } from "@/lib/art/assets";
 import { type Flash, flashRequestDescription } from "@/lib/flashes";
+import { flashRenderKey } from "@/lib/tryon";
 import { useHydrated } from "@/lib/store/hydration";
 import { TATTOO_SIZES, type TattooSize } from "@/lib/store/model";
 import { BODY_ZONES, STYLES, styleLabel, zoneLabel } from "@/lib/styles";
@@ -102,6 +103,19 @@ export function RequestWizard({ artist, flash = null }: { artist: WizardArtist; 
       if (saved && !flash) setDraft((d) => ({ ...d, ...(JSON.parse(saved) as Partial<Draft>) }));
     } catch {
       /* ignore */
+    }
+    // Flash essayé juste avant : le rendu (photo avec le dessin) part avec la demande.
+    if (flash) {
+      try {
+        const key = flashRenderKey(artist.slug, flash.id);
+        const render = JSON.parse(sessionStorage.getItem(key) ?? "null") as ImageAsset | null;
+        sessionStorage.removeItem(key);
+        if (render && typeof render.base === "string" && render.base.startsWith("/media/u/")) {
+          setDraft((d) => (d.inspirations.some((i) => i.id === render.id) ? d : { ...d, inspirations: [...d.inspirations, render].slice(0, 5) }));
+        }
+      } catch {
+        /* ignore */
+      }
     }
     const slot = params.get("creneau");
     if (slot && /^\d{4}-\d{2}-\d{2}_\d{2}:\d{2}$/.test(slot)) setDraft((d) => ({ ...d, dates: [...new Set([...d.dates, slot.split("_")[0]!])] }));

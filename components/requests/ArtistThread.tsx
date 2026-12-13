@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
-import type { RequestThread } from "@/lib/requests/model";
+import type { Attachment, RequestThread } from "@/lib/requests/model";
+import { DesignSender } from "./DesignSender";
 import { Composer, MessageList, RequestSummary } from "./ThreadView";
 
 /** Vue du tatoueur : la demande, les échanges, réponse / proposition de rendez-vous / refus. */
@@ -20,11 +21,11 @@ export function ArtistThread({ initial }: { initial: RequestThread }) {
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) return data.error ?? "Envoi impossible. Réessaie.";
     // Mise à jour immédiate, puis rechargement des données du serveur.
-    const b = body as { text?: string; slot?: { date: string; time: string } | null; decline?: boolean };
+    const b = body as { text?: string; slot?: { date: string; time: string } | null; decline?: boolean; attachment?: Attachment };
     setThread((t) => ({
       ...t,
-      status: b.decline ? "declined" : b.slot ? "proposed" : "replied",
-      messages: [...t.messages, { id: Date.now(), at: new Date().toISOString(), from: "artist", body: b.text ?? "", slot: b.slot ?? null }],
+      status: b.decline ? "declined" : b.slot ? "proposed" : b.attachment && (t.status === "proposed" || t.status === "booked") ? t.status : "replied",
+      messages: [...t.messages, { id: Date.now(), at: new Date().toISOString(), from: "artist", body: b.text ?? "", slot: b.slot ?? null, attachment: b.attachment ?? null }],
     }));
     router.refresh();
     return null;
@@ -66,6 +67,7 @@ export function ArtistThread({ initial }: { initial: RequestThread }) {
             placeholder={`Réponds à ${thread.clientName} : questions, devis, disponibilités…`}
             onSend={({ text, slot }) => post({ text, slot })}
           />
+          <DesignSender clientName={thread.clientName} onSend={(image, title) => post({ text: title, attachment: { kind: "design", image } })} />
           <p className="text-xs text-muted">{thread.clientName} reçoit ta réponse par e-mail, avec un lien pour te répondre ici.</p>
           {confirmDecline ? (
             <div className="rounded-2xl border border-border p-4">

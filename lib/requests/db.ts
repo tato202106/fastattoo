@@ -2,13 +2,14 @@ import "server-only";
 import { neon } from "@neondatabase/serverless";
 import { ensureAccountTables } from "../accounts/db";
 import type { ImageAsset, StyleSlug } from "../types";
-import type { NewRequest, RequestMessage, RequestStatus, RequestThread, Sender } from "./model";
+import { readAttachment, type Attachment, type NewRequest, type RequestMessage, type RequestStatus, type RequestThread, type Sender } from "./model";
 
 /**
  * Demandes de projet et messages dans Neon. Tables créées au premier usage :
  * - project_requests : la demande du client, liée au compte du tatoueur ;
  *   le client y accède par un lien privé (jeton aléatoire de 256 bits, renvoyé dans les e-mails) ;
- * - request_messages : les échanges (texte et propositions de rendez-vous).
+ * - request_messages : les échanges (texte, propositions de rendez-vous, et images jointes :
+ *   dessins envoyés par le tatoueur, rendus d'essayage renvoyés par le client).
  */
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -60,6 +61,7 @@ export function ensureRequestTables(): Promise<void> {
         slot_time text
       )`;
       await sql`CREATE INDEX IF NOT EXISTS request_messages_request ON request_messages (request_id, id)`;
+      await sql`ALTER TABLE request_messages ADD COLUMN IF NOT EXISTS attachment jsonb`;
     })();
     ready.catch(() => {
       ready = null;
@@ -92,7 +94,14 @@ export async function createRequest(accountId: number, r: NewRequest, clientToke
 }
 
 function toMessage(m: Row): RequestMessage {
-  return { id: m.id, at: iso(m.created_at), from: m.sender as Sender, body: m.body ?? "", slot: m.slot_date && m.slot_time ? { date: m.slot_date, time: m.slot_time } : null };
+  return {
+    id: m.id,
+    at: iso(m.created_at),
+    from: m.sender as Sender,
+    body: m.body ?? "",
+    slot: m.slot_date && m.slot_time ? { date: m.slot_date, time: m.slot_time } : null,
+    attachment: readAttachment(m.attachment),
+  };
 }
 
 async function thread(r: Row, viewer: Sender): Promise<RequestThread> {
@@ -160,7 +169,8 @@ export interface InboxItem {
 export async function inboxFor(accountId: number): Promise<InboxItem[]> {
   await ensureRequestTables();
   const rows = (await connect()`SELECT p.id, p.updated_at, p.status, p.client_name, p.description, p.artist_read_at,
-      (SELECT body FROM request_messages m WHERE m.request_id = p.id ORDER BY m.id DESC LIMIT 1) AS last_body,
+      (SELECT CASE WHEN body <> '' THEN body WHEN attachment->>'kind' = 'design' THEN '🎨 Dessin envoyé' WHEN attachment->>'kind' = 'render' THEN '📷 Rendu de l''essayage' ELSE '' END
+        FROM request_messages m WHERE m.request_id = p.id ORDER BY m.id DESC LIMIT 1) AS last_body,
       (SELECT max(created_at) FROM request_messages m WHERE m.request_id = p.id AND m.sender = 'client') AS last_client_at
     FROM project_requests p WHERE p.account_id = ${accountId} ORDER BY p.updated_at DESC LIMIT 200`) as Row[];
   return rows.map((r) => ({
@@ -185,9 +195,17 @@ export async function markRead(id: number, viewer: Sender): Promise<void> {
 }
 
 /** Ajoute un message et met à jour le statut de la demande. */
-export async function addMessage(id: number, from: Sender, text: string, slot: { date: string; time: string } | null, status?: RequestStatus): Promise<void> {
+export async function addMessage(
+  id: number,
+  from: Sender,
+  text: string,
+  slot: { date: string; time: string } | null,
+  status?: RequestStatus,
+  attachment: Attachment | null = null,
+): Promise<void> {
   const sql = connect();
-  await sql`INSERT INTO request_messages (request_id, sender, body, slot_date, slot_time) VALUES (${id}, ${from}, ${text}, ${slot?.date ?? null}, ${slot?.time ?? null})`;
+  await sql`INSERT INTO request_messages (request_id, sender, body, slot_date, slot_time, attachment)
+    VALUES (${id}, ${from}, ${text}, ${slot?.date ?? null}, ${slot?.time ?? null}, ${attachment ? JSON.stringify(attachment) : null}::jsonb)`;
   if (from === "artist") {
     await sql`UPDATE project_requests SET updated_at = now(), artist_read_at = now(), status = ${status ?? "replied"} WHERE id = ${id}`;
   } else if (status) {
@@ -200,4 +218,49 @@ export async function addMessage(id: number, from: Sender, text: string, slot: {
 /** Change le statut d'une demande (ex. : le tatoueur la décline). */
 export async function setStatus(id: number, status: RequestStatus): Promise<void> {
   await connect()`UPDATE project_requests SET status = ${status}, updated_at = now() WHERE id = ${id}`;
+}
+
+/** Dessin envoyé par le tatoueur au client, vu par le client (« Mes tatouages », essayage). */
+export interface ClientDesign {
+  token: string;
+  messageId: number;
+  at: string;
+  /** Nom donné au dessin par le tatoueur (texte du message), peut être vide. */
+  title: string;
+  image: ImageAsset;
+  artistName: string;
+  artistSlug: string;
+  /** La conversation est-elle close (le rendu ne peut plus être envoyé) ? */
+  closed: boolean;
+}
+
+function toDesign(r: Row): ClientDesign | null {
+  const attachment = readAttachment(r.attachment);
+  if (attachment?.kind !== "design") return null;
+  return {
+    token: r.client_token,
+    messageId: r.id,
+    at: iso(r.created_at),
+    title: String(r.body ?? "").split("\n")[0]!.slice(0, 80),
+    image: attachment.image,
+    artistName: r.artist_name || "Ton tatoueur",
+    artistSlug: r.artist_slug ?? "",
+    closed: r.status === "declined",
+  };
+}
+
+/** Dessins reçus dans les conversations dont le client a les liens privés (plus récents d'abord). */
+export async function designsForClient(tokens: string[]): Promise<ClientDesign[]> {
+  if (tokens.length === 0) return [];
+  await ensureRequestTables();
+  const rows = (await connect()`SELECT m.id, m.created_at, m.body, m.attachment, p.client_token, p.status, a.name AS artist_name, ar.slug AS artist_slug
+    FROM request_messages m JOIN project_requests p ON p.id = m.request_id JOIN artist_accounts a ON a.id = p.account_id LEFT JOIN artists ar ON ar.id = p.artist_id
+    WHERE p.client_token = ANY(${tokens}) AND m.sender = 'artist' AND m.attachment->>'kind' = 'design'
+    ORDER BY m.id DESC LIMIT 100`) as Row[];
+  return rows.map(toDesign).filter((d): d is ClientDesign => d != null);
+}
+
+/** Un dessin précis d'une conversation (page d'essayage). */
+export async function designForClient(token: string, messageId: number): Promise<ClientDesign | null> {
+  return (await designsForClient([token])).find((d) => d.messageId === messageId) ?? null;
 }

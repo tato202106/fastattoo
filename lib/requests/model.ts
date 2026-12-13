@@ -27,6 +27,17 @@ export interface NewRequest {
   inspirations: ImageAsset[];
 }
 
+/**
+ * Image jointe à un message :
+ * - « design » : dessin envoyé par le tatoueur, que le client peut essayer sur sa peau ;
+ * - « render » : rendu de l'essayage, renvoyé par le client à son tatoueur.
+ */
+export type AttachmentKind = "design" | "render";
+export interface Attachment {
+  kind: AttachmentKind;
+  image: ImageAsset;
+}
+
 export interface RequestMessage {
   id: number;
   at: string;
@@ -34,6 +45,8 @@ export interface RequestMessage {
   body: string;
   /** Proposition de rendez-vous (AAAA-MM-JJ + HH:MM). */
   slot: { date: string; time: string } | null;
+  /** Image jointe (dessin du tatoueur ou rendu de l'essayage). */
+  attachment: Attachment | null;
 }
 
 export interface RequestThread {
@@ -72,7 +85,8 @@ export function accountIdFromArtistId(artistId: unknown): number | null {
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
-function image(v: unknown): ImageAsset | null {
+/** Image envoyée par /api/uploads (jamais d'URL extérieure), nettoyée ; sinon null. */
+export function parseImageAsset(v: unknown): ImageAsset | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   // Uniquement nos propres images (envoyées par /api/uploads) : pas d'URL extérieure.
@@ -121,7 +135,7 @@ export function parseNewRequest(body: unknown): { ok: true; value: NewRequest } 
   if (!Number.isFinite(budgetMin) || !Number.isFinite(budgetMax) || budgetMin < 0 || budgetMax < budgetMin || budgetMax > 100000) errors.budget = "Choisis ton budget.";
 
   const dates = [...new Set((Array.isArray(b.dates) ? b.dates : []).filter((d): d is string => typeof d === "string" && DATE_RE.test(d)))].slice(0, 3);
-  const inspirations = (Array.isArray(b.inspirations) ? b.inspirations : []).map(image).filter((i): i is ImageAsset => i != null).slice(0, 5);
+  const inspirations = (Array.isArray(b.inspirations) ? b.inspirations : []).map(parseImageAsset).filter((i): i is ImageAsset => i != null).slice(0, 5);
 
   if (Object.keys(errors).length > 0 || !zone || !size) return { ok: false, errors };
   return {
@@ -130,8 +144,15 @@ export function parseNewRequest(body: unknown): { ok: true; value: NewRequest } 
   };
 }
 
-/** Vérifie un message (texte + éventuelle proposition de rendez-vous). */
-export function parseMessage(body: unknown, { allowSlot }: { allowSlot: boolean }): { ok: true; text: string; slot: { date: string; time: string } | null } | { ok: false; error: string } {
+/**
+ * Vérifie un message (texte + éventuelle proposition de rendez-vous + éventuelle image).
+ * `attachment` : type d'image que cette personne peut joindre (le tatoueur envoie
+ * des dessins, le client renvoie des rendus), ou rien.
+ */
+export function parseMessage(
+  body: unknown,
+  { allowSlot, attachment: allowedKind }: { allowSlot: boolean; attachment?: AttachmentKind },
+): { ok: true; text: string; slot: { date: string; time: string } | null; attachment: Attachment | null } | { ok: false; error: string } {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const text = typeof b.text === "string" ? b.text.trim().slice(0, MESSAGE_MAX) : "";
   let slot: { date: string; time: string } | null = null;
@@ -140,8 +161,32 @@ export function parseMessage(body: unknown, { allowSlot }: { allowSlot: boolean 
     if (typeof s.date !== "string" || !DATE_RE.test(s.date) || typeof s.time !== "string" || !TIME_RE.test(s.time)) return { ok: false, error: "Date ou heure invalide." };
     slot = { date: s.date, time: s.time };
   }
-  if (!text && !slot) return { ok: false, error: "Écris un message." };
-  return { ok: true, text, slot };
+  let attachment: Attachment | null = null;
+  if (b.attachment != null) {
+    const a = b.attachment as Record<string, unknown>;
+    const image = parseImageAsset(a?.image);
+    if (!allowedKind || a?.kind !== allowedKind || !image) return { ok: false, error: "Image invalide. Réessaie de l'envoyer." };
+    attachment = { kind: allowedKind, image };
+  }
+  if (!text && !slot && !attachment) return { ok: false, error: "Écris un message." };
+  return { ok: true, text, slot, attachment };
+}
+
+/** Lit une image jointe enregistrée en base (jsonb) ; null si absente ou abîmée. */
+export function readAttachment(v: unknown): Attachment | null {
+  if (!v || typeof v !== "object") return null;
+  const a = v as Record<string, unknown>;
+  const image = parseImageAsset(a.image);
+  if ((a.kind !== "design" && a.kind !== "render") || !image) return null;
+  return { kind: a.kind, image };
+}
+
+/** Texte court d'un message pour les aperçus (boîte de réception, e-mails). */
+export function messagePreview(m: Pick<RequestMessage, "body" | "attachment">): string {
+  if (m.body) return m.body;
+  if (m.attachment?.kind === "design") return "🎨 Dessin envoyé";
+  if (m.attachment?.kind === "render") return "📷 Rendu de l'essayage";
+  return "";
 }
 
 export function sizeLabel(size: TattooSize): string {
@@ -209,15 +254,37 @@ export function requestConfirmationEmail(r: NewRequest, artistName: string, link
 }
 
 /** E-mail à l'autre personne quand un message arrive. */
-export function newMessageEmail(p: { to: Sender; fromName: string; text: string; slot: { date: string; time: string } | null; link: string }): { subject: string; text: string } {
-  const what = p.slot ? `te propose un rendez-vous le ${slotLabel(p.slot)}` : "t'a répondu";
+export function newMessageEmail(p: {
+  to: Sender;
+  fromName: string;
+  text: string;
+  slot: { date: string; time: string } | null;
+  attachment?: AttachmentKind | null;
+  link: string;
+}): { subject: string; text: string } {
+  const what = p.slot
+    ? `te propose un rendez-vous le ${slotLabel(p.slot)}`
+    : p.attachment === "design"
+      ? "t'a envoyé un dessin"
+      : p.attachment === "render"
+        ? "t'a envoyé le rendu de son essayage (ton dessin sur sa peau, en photo)"
+        : "t'a répondu";
+  const extra = p.attachment === "design" ? ["", "Tu peux l'essayer sur ta peau, en photo, depuis la conversation."] : [];
+  const subject = p.slot
+    ? `${p.fromName} te propose un rendez-vous`
+    : p.attachment === "design"
+      ? `${p.fromName} t'a envoyé un dessin`
+      : p.attachment === "render"
+        ? `${p.fromName} a essayé ton dessin`
+        : `${p.fromName} t'a répondu`;
   return {
-    subject: p.slot ? `${p.fromName} te propose un rendez-vous` : `${p.fromName} t'a répondu`,
+    subject,
     text: [
       "Bonjour,",
       "",
       `${p.fromName} ${what} sur Fastattoo${p.text ? " :" : "."}`,
       ...(p.text ? ["", p.text] : []),
+      ...extra,
       "",
       p.to === "client" ? "Lis et réponds ici :" : "Lis et réponds depuis ton espace tatoueur :",
       p.link,

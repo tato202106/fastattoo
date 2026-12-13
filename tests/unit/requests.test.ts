@@ -4,8 +4,10 @@ import {
   budgetLabel,
   newMessageEmail,
   newRequestEmailToArtist,
+  messagePreview,
   parseMessage,
   parseNewRequest,
+  readAttachment,
   requestConfirmationEmail,
 } from "@/lib/requests/model";
 
@@ -57,16 +59,52 @@ describe("demandes de projet : vrais tatoueurs", () => {
   });
 
   it("vérifie les messages et les propositions de rendez-vous", () => {
-    expect(parseMessage({ text: "  Bonjour !  " }, { allowSlot: false })).toEqual({ ok: true, text: "Bonjour !", slot: null });
+    expect(parseMessage({ text: "  Bonjour !  " }, { allowSlot: false })).toEqual({ ok: true, text: "Bonjour !", slot: null, attachment: null });
     expect(parseMessage({ text: "" }, { allowSlot: false }).ok).toBe(false);
     expect(parseMessage({ text: "", slot: { date: "2026-11-03", time: "14:30" } }, { allowSlot: true })).toEqual({
       ok: true,
       text: "",
       slot: { date: "2026-11-03", time: "14:30" },
+      attachment: null,
     });
     expect(parseMessage({ text: "ok", slot: { date: "2026-11-03", time: "25:00" } }, { allowSlot: true }).ok).toBe(false);
     // Le client ne peut pas proposer de rendez-vous : le créneau est ignoré.
-    expect(parseMessage({ text: "ok", slot: { date: "2026-11-03", time: "14:30" } }, { allowSlot: false })).toEqual({ ok: true, text: "ok", slot: null });
+    expect(parseMessage({ text: "ok", slot: { date: "2026-11-03", time: "14:30" } }, { allowSlot: false })).toEqual({ ok: true, text: "ok", slot: null, attachment: null });
+  });
+
+  it("accepte une image jointe du bon type seulement (dessin du tatoueur, rendu du client)", () => {
+    const image = { id: "d1", base: "/media/u/abc123", width: 900, height: 1200, color: "#ffffff", alt: "Dessin" };
+    // Le tatoueur envoie un dessin, même sans texte.
+    expect(parseMessage({ attachment: { kind: "design", image } }, { allowSlot: true, attachment: "design" })).toEqual({
+      ok: true,
+      text: "",
+      slot: null,
+      attachment: { kind: "design", image },
+    });
+    // Le client renvoie un rendu ; il ne peut pas envoyer un « dessin ».
+    expect(parseMessage({ text: "Voilà", attachment: { kind: "render", image } }, { allowSlot: false, attachment: "render" }).ok).toBe(true);
+    expect(parseMessage({ attachment: { kind: "design", image } }, { allowSlot: false, attachment: "render" }).ok).toBe(false);
+    // Pas d'image quand ce n'est pas prévu, ni d'image venue d'ailleurs.
+    expect(parseMessage({ text: "ok", attachment: { kind: "design", image } }, { allowSlot: false }).ok).toBe(false);
+    expect(parseMessage({ attachment: { kind: "design", image: { ...image, base: "https://ailleurs.example/x" } } }, { allowSlot: true, attachment: "design" }).ok).toBe(false);
+  });
+
+  it("relit les images jointes enregistrées et résume les messages", () => {
+    const image = { id: "d1", base: "/media/u/abc123", width: 900, height: 1200, color: "#ffffff", alt: "" };
+    expect(readAttachment({ kind: "render", image })).toEqual({ kind: "render", image });
+    expect(readAttachment({ kind: "autre", image })).toBeNull();
+    expect(readAttachment(null)).toBeNull();
+    expect(messagePreview({ body: "", attachment: { kind: "design", image } })).toBe("🎨 Dessin envoyé");
+    expect(messagePreview({ body: "Coucou", attachment: { kind: "design", image } })).toBe("Coucou");
+  });
+
+  it("prévient le client qu'il peut essayer le dessin reçu", () => {
+    const mail = newMessageEmail({ to: "client", fromName: "Léa", text: "", slot: null, attachment: "design", link: "https://fastattoo.test/demande/x" });
+    expect(mail.subject).toBe("Léa t'a envoyé un dessin");
+    expect(mail.text).toContain("essayer sur ta peau");
+    expect(mail.text).toContain("https://fastattoo.test/demande/x");
+    const back = newMessageEmail({ to: "artist", fromName: "Camille", text: "", slot: null, attachment: "render", link: "https://fastattoo.test/espace-tatoueur/demandes/1" });
+    expect(back.subject).toBe("Camille a essayé ton dessin");
   });
 
   it("écrit des e-mails avec le lien de la conversation", () => {
