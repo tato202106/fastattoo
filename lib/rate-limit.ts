@@ -30,6 +30,9 @@ export const LIMITS = {
   /** « Mot de passe oublié » : par connexion et par adresse e-mail. */
   resetIp: { bucket: "reset-ip", max: 5, windowSeconds: 60 * 60 },
   resetEmail: { bucket: "reset-email", max: 3, windowSeconds: 60 * 60 },
+  /** Rendus d'essayage par l'IA (chacun coûte quelques centimes) : par heure et par jour. */
+  tryOn: { bucket: "essayage", max: 10, windowSeconds: 60 * 60 },
+  tryOnDay: { bucket: "essayage-jour", max: 25, windowSeconds: 24 * 60 * 60 },
 } as const satisfies Record<string, Limit>;
 
 export const TOO_MANY_MESSAGE = "Trop d'essais. Réessaie dans quelques minutes.";

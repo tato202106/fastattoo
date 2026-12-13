@@ -112,6 +112,7 @@ export function ProfileView() {
           </>
         ) : (
           <>
+            <Row icon="image" label="Voir mes tatouages" href="/mes-tatouages" />
             <Row icon="heart" label="Mes favoris" href="/favoris" />
             <Row icon="message" label="Mes demandes et messages" href="/messages" />
           </>

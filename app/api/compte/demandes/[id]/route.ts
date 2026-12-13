@@ -5,7 +5,7 @@ import { newMessageEmail, parseMessage } from "@/lib/requests/model";
 
 /**
  * Réponse du tatoueur connecté : message, proposition de rendez-vous,
- * ou clôture de la demande (avec un message facultatif).
+ * dessin à essayer (image jointe), ou clôture de la demande (avec un message facultatif).
  * Le client reçoit un e-mail avec son lien privé.
  */
 export async function POST(req: Request, ctx: RouteContext<"/api/compte/demandes/[id]">) {
@@ -20,14 +20,19 @@ export async function POST(req: Request, ctx: RouteContext<"/api/compte/demandes
     const thread = await threadForArtist(account.id, id);
     if (!thread) return Response.json({ error: "Demande introuvable." }, { status: 404 });
 
-    const parsed = decline ? parseMessage({ text: body?.text || "Merci pour ta demande, mais je ne pourrai pas réaliser ce projet." }, { allowSlot: false }) : parseMessage(body, { allowSlot: true });
+    if (thread.status === "declined" && !decline) return Response.json({ error: "Cette demande est clôturée." }, { status: 409 });
+    const parsed = decline
+      ? parseMessage({ text: body?.text || "Merci pour ta demande, mais je ne pourrai pas réaliser ce projet." }, { allowSlot: false })
+      : parseMessage(body, { allowSlot: true, attachment: "design" });
     if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 422 });
 
-    await addMessage(id, "artist", parsed.text, parsed.slot, decline ? "declined" : parsed.slot ? "proposed" : "replied");
+    // Un dessin envoyé ne change pas une proposition de rendez-vous en cours.
+    const status = decline ? "declined" : parsed.slot ? "proposed" : parsed.attachment && (thread.status === "proposed" || thread.status === "booked") ? thread.status : "replied";
+    await addMessage(id, "artist", parsed.text, parsed.slot, status, parsed.attachment);
 
     const link = `${new URL(req.url).origin}/demande/${thread.clientToken}`;
     const fromName = account.name || "Ton tatoueur";
-    await sendEmail({ to: thread.clientEmail, ...newMessageEmail({ to: "client", fromName, text: parsed.text, slot: parsed.slot, link }) });
+    await sendEmail({ to: thread.clientEmail, ...newMessageEmail({ to: "client", fromName, text: parsed.text, slot: parsed.slot, attachment: parsed.attachment?.kind, link }) });
     return Response.json({ ok: true });
   } catch (e) {
     console.error("[demandes] réponse du tatoueur impossible :", e);

@@ -1,8 +1,9 @@
 "use client";
 
 import clsx from "clsx";
+import Link from "next/link";
 import { useState } from "react";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClass } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Picture } from "@/components/ui/Picture";
 import { formatLongDate } from "@/lib/dates";
@@ -75,12 +76,15 @@ export function MessageList({
   otherName,
   onAcceptSlot,
   canAccept,
+  tryHref,
 }: {
   messages: RequestMessage[];
   viewer: Sender;
   otherName: string;
   onAcceptSlot?: (messageId: number) => void;
   canAccept?: boolean;
+  /** Lien vers l'essayage d'un dessin reçu (côté client). */
+  tryHref?: (messageId: number) => string;
 }) {
   if (messages.length === 0) return null;
   const lastSlotId = [...messages].reverse().find((m) => m.slot && m.from === "artist")?.id;
@@ -97,7 +101,27 @@ export function MessageList({
                   <Icon name="calendar" size={16} /> Rendez-vous proposé : {slotLabel(m.slot)}
                 </p>
               )}
+              {m.attachment && (
+                <a
+                  href={imageUrl(m.attachment.image, "large")}
+                  target="_blank"
+                  rel="noopener"
+                  className="relative mb-1.5 block aspect-square w-56 max-w-full overflow-hidden rounded-xl bg-white"
+                >
+                  <Picture image={m.attachment.image} usage="list" fill sizes="224px" alt={m.attachment.kind === "design" ? "Dessin du tatoueur" : "Rendu de l'essayage"} imgClassName="object-contain!" />
+                </a>
+              )}
+              {m.attachment && (
+                <p className={clsx("mb-1 text-xs font-semibold", mine ? "opacity-70" : "text-muted")}>
+                  {m.attachment.kind === "design" ? "🎨 Dessin" : "📷 Rendu de l'essayage (aperçu indicatif)"}
+                </p>
+              )}
               {m.body && <p className="text-[15px] leading-relaxed whitespace-pre-wrap">{m.body}</p>}
+              {m.attachment?.kind === "design" && !mine && tryHref && (
+                <Link href={tryHref(m.id)} className={buttonClass("primary", "sm", "mt-2")}>
+                  <Icon name="camera" size={16} /> Voir le rendu sur moi
+                </Link>
+              )}
               {m.slot && !mine && onAcceptSlot && canAccept && m.id === lastSlotId && (
                 <Button size="sm" className="mt-2" onClick={() => onAcceptSlot(m.id)}>
                   <Icon name="check" size={16} /> Accepter ce rendez-vous

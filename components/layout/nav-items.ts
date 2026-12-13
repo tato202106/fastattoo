@@ -39,6 +39,7 @@ export function hidesBottomNav(pathname: string): boolean {
   return (
     /^\/tatoueurs\/[^/]+/.test(pathname) ||
     /^\/messages\/[^/]+/.test(pathname) ||
+    /^\/demande\/[^/]+\/essayer/.test(pathname) ||
     /^\/pro\/demandes\/[^/]+/.test(pathname) ||
     pathname.startsWith("/pro/portfolio/ajouter") ||
     pathname.startsWith("/pro/onboarding") ||

@@ -239,3 +239,16 @@ Limites connues :
 - **Couleurs** (`app/globals.css`) : fond blanc, encre `#0b0b0b`, gris `#5c5c5c` et `#f2f2f2`, rouge `#e10600` réservé au logo (`bg-brand`). Les boutons principaux sont noirs, les étoiles des notes aussi.
 - **Formes** : angles nets (rayons des classes `rounded-md` à `rounded-3xl` mis à 0 ; pastilles et avatars restent ronds), cartes entourées d'un cadre noir au lieu d'une ombre douce.
 - **Logo** : « Fastattoo » en gothique + carré rouge (`components/layout/Logo.tsx`). Les icônes de l'appli et le favicon gardent pour l'instant l'ancien « F ».
+
+## Essayage des tatouages (décembre 2026)
+
+- **But** : le client voit un tatouage sur sa propre peau avant de se décider. Maquette validée : https://claude.ai/artifact/MukwhgeuTvwT3X1NcmadQR
+- **Deux entrées** :
+  - **Flashs** (profil public) : bouton « Essayer sur moi » sous chaque flash disponible → `/tatoueurs/<slug>/essayer?flash=<id>`. À la fin, **« Réserver ce flash »** ouvre la demande pré-remplie et y joint le rendu (en inspiration). Un flash réservé ou déjà tatoué ne peut pas être essayé.
+  - **Dessins perso** : le tatoueur envoie un dessin dans la conversation d'une demande (« Envoyer un dessin », image jointe au message, `request_messages.attachment`). Le client le retrouve dans **« Voir mes tatouages »** (`/mes-tatouages`, depuis le Profil et les Messages) et sous le message (« Voir le rendu sur moi ») → `/demande/<jeton>/essayer?dessin=<id>`. À la fin, **« Envoyer le rendu à mon tatoueur »** le renvoie dans la conversation, pour valider la place et la taille. Pas de bouton « Réserver » : le client est déjà en contact.
+- **Parcours** : photo (appareil photo arrière ou galerie) → **placement au doigt** (un doigt déplace, deux doigts agrandissent et tournent ; boutons −, +, ↺, ↻ en plus) → rendu → actions. Le placement par le client vient avant l'IA : sans lui, l'IA choisit mal la place et la taille et déforme le dessin.
+- **Aperçu simple d'abord** : le navigateur fond le dessin sur la photo (multiplication : le papier blanc disparaît, l'encre reste). C'est aussi ce qu'on envoie à l'IA, avec le dessin original, pour qu'elle garde la place choisie et chaque trait.
+- **Rendu IA** (`/api/essayage`, logique dans `lib/tryon.ts`, testée) : Gemini API, modèle `gemini-3.1-flash-image` (environ 0,07 $ par image), réglable par `TRYON_AI_MODEL`. Sans `GEMINI_API_KEY`, ou si l'IA échoue, le client garde l'aperçu simple (badge « Aperçu » au lieu de « Rendu IA »).
+- **Coût maîtrisé** : 3 rendus IA par dessin et par appareil (ensuite, aperçu simple), et au plus 10 rendus par heure et 25 par jour par connexion (`LIMITS.tryOn`, `LIMITS.tryOnDay`).
+- **Vie privée** : la photo du client n'est pas enregistrée (elle ne fait que passer par le serveur vers l'IA), sauf s'il envoie le rendu au tatoueur ou le joint à sa demande. Utiliser une clé Gemini de l'**offre payante** : Google n'y utilise pas les données pour améliorer ses produits (c'est ce qu'annonce la page de l'essayage).
+- **« Mes tatouages » sans compte client** : la liste est retrouvée grâce aux liens privés des demandes gardés sur l'appareil (`/api/mes-tatouages`, rien n'est marqué comme lu).

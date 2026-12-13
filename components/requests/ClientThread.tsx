@@ -64,7 +64,14 @@ export function ClientThread({ token, initial, justSent }: { token: string; init
 
       {!artistReplied && !justSent && <p className="text-center text-sm text-muted">En attente de la réponse de {thread.artistName}.</p>}
 
-      <MessageList messages={thread.messages} viewer="client" otherName={thread.artistName} onAcceptSlot={acceptSlot} canAccept={thread.status === "proposed"} />
+      <MessageList
+        messages={thread.messages}
+        viewer="client"
+        otherName={thread.artistName}
+        onAcceptSlot={acceptSlot}
+        canAccept={thread.status === "proposed"}
+        tryHref={(id) => `/demande/${token}/essayer?dessin=${id}`}
+      />
       {error && (
         <p role="alert" className="text-sm font-medium text-accent">
           {error}
